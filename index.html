@@ -536,14 +536,20 @@ function gravar(ops){/* ops: [[store,key,valor|undefined]] numa transação só 
   return new Promise((res,rej)=>{const nomes=[...new Set(ops.map(o=>o[0]))],t=idb.transaction(nomes,'readwrite');
     for(const[os,k,v]of ops)v===undefined?t.objectStore(os).delete(k):t.objectStore(os).put(v,k);
     t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})}
+/* desde quando há novidade fora do backup: guarda a hora da PRIMEIRA mudança depois do último backup (0 = tudo salvo) */
+function pendenteDesde(){
+  const p=localStorage.getItem('mg_pend');if(p!==null)return +p;
+  /* quem vem da versão 18 só tem a hora da última mudança */
+  const mudou=+(localStorage.getItem('mg_mudou')||0),ult=store.cfg.ultimoBackup||0;return mudou>ult?(ult||mudou):0;
+}
+function marcarMudanca(){try{localStorage.setItem('mg_pend',String(pendenteDesde()||Date.now()))}catch(e){}}
 async function salvarMeses(mapa){/* mapa: Map(mes -> itens) */
   const ops=[];for(const[m,it]of mapa){const v=it.length?it:undefined;v?store.meses.set(m,v):store.meses.delete(m);ops.push(['meses',m,v])}
-  await gravar(ops);
-  try{localStorage.setItem('mg_mudou',String(Date.now()))}catch(e){}
+  await gravar(ops);marcarMudanca();
   atualizarRel();checarAvisos();
 }
 async function mutarMes(m,fn){const it=(store.meses.get(m)||[]).map(x=>({...x}));const novo=fn(it)||it;await salvarMeses(new Map([[m,novo]]));}
-async function setRec(id,v){v?store.recorr.set(id,v):store.recorr.delete(id);await gravar([['recorr',id,v]])}
+async function setRec(id,v){v?store.recorr.set(id,v):store.recorr.delete(id);await gravar([['recorr',id,v]]);marcarMudanca()}
 async function setCfg(k,v){store.cfg[k]=v;await gravar([['config',k,v]])}
 const recs=()=>[...store.recorr].map(([id,r])=>({...r,id}));
 
@@ -775,13 +781,13 @@ const contarItens=()=>[...store.meses.values()].reduce((a,it)=>a+it.filter(x=>!x
 function checarAvisos(){
   const noIcone=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
   if(!noIcone){aviso('Você está no navegador. Para seus dados ficarem guardados de vez, <u id="avInst">coloque o app na tela de início</u> e use sempre pelo ícone.');return}
-  const n=contarItens(),ult=store.cfg.ultimoBackup,qtd=store.cfg.bkQtd||0,mudou=+(localStorage.getItem('mg_mudou')||0);
+  const n=contarItens(),ult=store.cfg.ultimoBackup,qtd=store.cfg.bkQtd||0;
   if(!n){aviso('O app está vazio. Se você tem um backup, <u id="avRest">restaure aqui</u>.');return}
   if(qtd&&n<qtd*0.7){aviso(`Atenção: o app tem ${n} lançamentos, bem menos que os ${qtd} do último backup. <u id="avRest">Restaurar backup</u> · <u id="avBkF">salvar assim mesmo</u>`);return}
-  /* lembrete diário: só aparece uma vez por dia, por mudanças feitas antes de hoje que ainda não estão no backup */
+  /* lembrete: no máximo uma vez por dia, se há mudança feita antes de hoje que ainda não está no backup */
   const iniHoje=new Date(hoje()+'T00:00:00').getTime(),dispensou=localStorage.getItem('mg_bkDisp')===hoje();
-  const pendente=!ult||(mudou>ult&&mudou<iniHoje);
-  if(!dispensou&&pendente&&!(ult&&ult>=iniHoje)){aviso((ult?'Tem lançamentos novos fora do backup. ':'Você ainda não tem backup. ')+'<u id="avBk">Atualizar backup no iCloud</u> <button type="button" class="avx" id="avX" aria-label="Agora não">×</button>');return}
+  const pend=pendenteDesde(),pendente=!ult||(pend>0&&pend<iniHoje);
+  if(!dispensou&&pendente){aviso((ult?'Tem lançamentos novos fora do backup. ':'Você ainda não tem backup. ')+'<u id="avBk">Atualizar backup no iCloud</u> <button type="button" class="avx" id="avX" aria-label="Agora não">×</button>');return}
   aviso('');
 }
 $('#aviso').addEventListener('click',e=>{const id=e.target.id;if(id==='avInst')abrir('#veuInst');if(id==='avBk')fazerBackup();if(id==='avBkF')fazerBackup(true);if(id==='avRest'){$('#arqBk').value='';$('#arqBk').click()}if(id==='avX'){try{localStorage.setItem('mg_bkDisp',hoje())}catch(_){}aviso('')}});
@@ -1130,7 +1136,7 @@ async function fazerBackup(forcar){
   if(forcar!==true&&(!n||(qtd&&n<qtd*0.7))){toast(n?'O app tem bem menos lançamentos que o último backup. Confira antes.':'O app está vazio. Não vou salvar um backup em branco.');checarAvisos();return}
   const dados={app:'meus-gastos',versao:1,criado:new Date().toISOString(),meses:Object.fromEntries(store.meses),recorr:Object.fromEntries(store.recorr),cats};
   const ok=await entregarArquivo('backup-meus-gastos-'+hoje()+'.json',JSON.stringify(dados),'application/json');
-  if(ok){await setCfg('bkQtd',n);await setCfg('ultimoBackup',Date.now());toast('Backup pronto. Guarde no iCloud Drive ou no Arquivos.');checarAvisos()}
+  if(ok){await setCfg('bkQtd',n);await setCfg('ultimoBackup',Date.now());try{localStorage.setItem('mg_pend','0')}catch(e){}toast('Backup pronto. Guarde no iCloud Drive ou no Arquivos.');checarAvisos()}
 }
 $('#opBk').addEventListener('click',()=>fazerBackup());
 $('#cfgAuto').addEventListener('change',async()=>{const v=$('#cfgAuto').checked;await setCfg('autoPago',v);if(v)pagarVencidos();toast(v?'Pagamento automático ligado.':'Pagamento automático desligado.')});
@@ -1358,7 +1364,7 @@ async function iniciar(){
   try{navigator.storage?.persist?.()}catch(e){}
 }
 /* atualização automática: os dados ficam no IndexedDB, então recarregar não apaga nada */
-const VERSAO_APP='18';
+const VERSAO_APP='19';
 let swReg=null;
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').then(r=>{swReg=r}).catch(()=>{});
 async function checarVersao(){
@@ -1374,7 +1380,7 @@ async function checarVersao(){
     }
   }catch(e){}
 }
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checarVersao();pagarVencidos()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checarVersao();if(pronto)checarAvisos();pagarVencidos()}});
 setTimeout(checarVersao,1500);
 iniciar();
 }
