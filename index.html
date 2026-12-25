@@ -418,7 +418,7 @@ ol.passos{padding-inline-start:20px}ol.passos li{margin:6px 0}
     <button class="op" id="opRest">Restaurar um backup <span>›</span></button>
     <button class="op" id="opExp">Exportar planilha (CSV) <span>›</span></button>
     <button class="op" id="opInst">Colocar na tela de início do iPhone <span>›</span></button>
-    <p class="nota" style="text-align:center;margin-top:14px">Meus Gastos · versão 18</p>
+    <p class="nota" style="text-align:center;margin-top:14px">Meus Gastos · versão <span id="verApp"></span></p>
   </div>
 </div>
 
@@ -1364,7 +1364,7 @@ async function iniciar(){
   try{navigator.storage?.persist?.()}catch(e){}
 }
 /* atualização automática: os dados ficam no IndexedDB, então recarregar não apaga nada */
-const VERSAO_APP='19';
+const VERSAO_APP='19.1';$('#verApp').textContent=VERSAO_APP;
 let swReg=null;
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').then(r=>{swReg=r}).catch(()=>{});
 async function checarVersao(){
